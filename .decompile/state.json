@@ -1,9 +1,9 @@
 {
-  "mod_version": "0.0",
+  "mod_version": "5.0",
   "mc_version": "26.2",
-  "full_version": "0.0",
-  "jar_url": "",
-  "etag": "",
-  "last_modified": "",
-  "sha256": ""
+  "full_version": "5.0-26.2",
+  "jar_url": "https://autismclient.com/download/AUTISM%20Client-5.0-26.2.jar",
+  "etag": "\"dl8lzbj547i8-bywi9\"",
+  "last_modified": "Sun, 06 Sep 2026 23:06:08 GMT",
+  "sha256": "209b1cef214dc2a7d888266544764a317a9bb7e7c6624a2b72d2e3465de0b8f0"
 }
