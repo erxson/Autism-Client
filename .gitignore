@@ -12,3 +12,11 @@ run/
 # OS
 .DS_Store
 Thumbs.db
+
+# Decompile working & cache directories
+.decompile/work/
+.decompile/cache/
+build-errors.log
+logs/
+__pycache__/
+*.pyc

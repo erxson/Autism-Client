@@ -1,0 +1,128 @@
+name: Sync Upstream JAR (Decompile)
+
+on:
+  schedule:
+    - cron: "0 */12 * * *"
+  workflow_dispatch:
+    inputs:
+      force_decompile:
+        description: "Force decompile even if ETag/SHA-256 matches"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-upstream-jar
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check upstream JAR on autismclient.com
+        id: check
+        run: |
+          FORCE_FLAG=""
+          if [ "${{ inputs.force_decompile }}" = "true" ]; then
+            FORCE_FLAG="--force"
+          fi
+          python3 scripts/decompile/fetch_and_check.py $FORCE_FLAG
+
+      - name: Set up Java 25
+        if: steps.check.outputs.has_update == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Set up Gradle
+        if: steps.check.outputs.has_update == 'true'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache Vineflower
+        if: steps.check.outputs.has_update == 'true'
+        uses: actions/cache@v4
+        with:
+          path: .decompile/cache
+          key: vineflower-1.12.0
+
+      - name: Export Gradle compile classpath for Vineflower
+        if: steps.check.outputs.has_update == 'true'
+        run: |
+          ./gradlew --init-script scripts/decompile/export-classpath.init.gradle.kts \
+            exportDecompileClasspath -PclasspathOut=.decompile/work/classpath.txt --no-daemon
+
+      - name: Incrementally decompile changed classes
+        if: steps.check.outputs.has_update == 'true'
+        run: |
+          python3 scripts/decompile/decompile_diff.py \
+            --report "${{ steps.check.outputs.report_path }}" \
+            --classpath-file .decompile/work/classpath.txt
+
+      - name: Verify build and tests
+        if: steps.check.outputs.has_update == 'true'
+        id: verify
+        run: |
+          set +e
+          ./gradlew build test verifyShippedResources --no-daemon 2>&1 | tee build-errors.log
+          BUILD_STATUS=${PIPESTATUS[0]}
+          echo "build_status=$BUILD_STATUS" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Commit and open/update Pull Request
+        if: steps.check.outputs.has_update == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BRANCH="decompile/${{ steps.check.outputs.full_version }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git checkout -B "$BRANCH"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No repository file changes to commit."
+            exit 0
+          fi
+
+          git commit -m "chore(decompile): sync upstream ${{ steps.check.outputs.full_version }}"
+          git push -f origin "$BRANCH"
+
+          BODY_FILE=".decompile/work/pr-body.md"
+          cat .decompile/work/decompile-summary.md > "$BODY_FILE"
+          echo "" >> "$BODY_FILE"
+
+          DRAFT_FLAG=""
+          if [ "${{ steps.verify.outputs.build_status }}" != "0" ]; then
+            DRAFT_FLAG="--draft"
+            echo "### Build Status: FAILED (exit ${{ steps.verify.outputs.build_status }})" >> "$BODY_FILE"
+            echo "Use a local AI agent with \`AGENTS.md\` and \`.agents/skills/decompile-sync/SKILL.md\` to fix decompiler artifacts and make \`./gradlew build test verifyShippedResources\` pass." >> "$BODY_FILE"
+            echo "" >> "$BODY_FILE"
+            echo "<details><summary>Last 120 lines of build-errors.log</summary>" >> "$BODY_FILE"
+            echo "" >> "$BODY_FILE"
+            echo '```text' >> "$BODY_FILE"
+            tail -n 120 build-errors.log >> "$BODY_FILE"
+            echo '```' >> "$BODY_FILE"
+            echo "</details>" >> "$BODY_FILE"
+          else
+            echo "### Build Status: PASSED" >> "$BODY_FILE"
+            echo "\`./gradlew build test verifyShippedResources\` succeeded cleanly." >> "$BODY_FILE"
+          fi
+
+          EXISTING_PR=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')
+          if [ -n "$EXISTING_PR" ]; then
+            gh pr edit "$EXISTING_PR" --body-file "$BODY_FILE"
+          else
+            gh pr create $DRAFT_FLAG \
+              --base main \
+              --head "$BRANCH" \
+              --title "chore(decompile): sync AUTISM Client ${{ steps.check.outputs.full_version }}" \
+              --body-file "$BODY_FILE"
+          fi
