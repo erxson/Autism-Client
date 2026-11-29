@@ -561,6 +561,7 @@ val verifyShippedResources by tasks.registering {
                 !relative.contains('/') ->
                     if (relative in shippedResourceRootFiles) null
                     else "$relative  (unexpected file at the resources root)"
+                relative.startsWith("META-INF/services/") -> null
                 !relative.startsWith("assets/") ->
                     "$relative  (only assets/ is packaged)"
                 file.extension.lowercase() !in shippedResourceExtensions ->
